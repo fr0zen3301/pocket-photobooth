@@ -127,6 +127,9 @@ export async function connectSession({ code, isWall = false, name = '', callback
   ch.on('broadcast', { event: 'scene_error' }, ({ payload }) => callbacks.onSceneError?.(payload));
   ch.on('broadcast', { event: 'round' }, ({ payload }) => callbacks.onRound?.(payload));
   ch.on('broadcast', { event: 'shot' }, ({ payload }) => callbacks.onShot?.(payload));
+  if (callbacks.onShotHideBroadcast) {
+    ch.on('broadcast', { event: 'shot_hidden' }, ({ payload }) => callbacks.onShotHideBroadcast(payload));
+  }
 
   ch.on('presence', { event: 'sync' }, () => {
     latestPresence = computeParticipants(ch.presenceState());
@@ -144,6 +147,16 @@ export async function connectSession({ code, isWall = false, name = '', callback
     { event: 'INSERT', schema: 'public', table: 'shots', filter: `session_id=eq.${session.id}` },
     ({ new: s }) => callbacks.onShotRow?.(s)
   );
+
+  if (callbacks.onShotHidden) {
+    ch.on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'shots', filter: `session_id=eq.${session.id}` },
+      ({ new: s }) => {
+        if (s.hidden) callbacks.onShotHidden(s.id);
+      }
+    );
+  }
 
   ch.on(
     'postgres_changes',

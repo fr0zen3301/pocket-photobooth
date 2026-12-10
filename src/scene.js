@@ -19,6 +19,22 @@ export const LIGHT_CHIPS = [
 
 const SCENE_ERROR = "Couldn't build that world. Try again or choose a preset.";
 
+async function functionErrorReason(error) {
+  try {
+    const body = await error?.context?.json();
+    return body?.error || '';
+  } catch {
+    return '';
+  }
+}
+
+function friendlySceneError(reason) {
+  if (reason === 'try another world') return "Can't build that world. Try another place.";
+  if (reason === 'prompt too short') return 'Type a place and era first';
+  if (reason === 'not in session' || reason === 'no session') return 'Rejoin the room to change the world.';
+  return SCENE_ERROR;
+}
+
 export async function requestScene({ sessionConn, prompt, mood = 'golden', byName = '' }) {
   const clean = String(prompt || '').trim();
   if (clean.length < 3) {
@@ -28,6 +44,7 @@ export async function requestScene({ sessionConn, prompt, mood = 'golden', byNam
   sessionConn.send('generating', { prompt: clean, by_name: byName }).catch(() => {});
 
   let data;
+  let reason = '';
   try {
     const response = await supabase.functions.invoke('generate-scene', {
       timeout: 120_000,
@@ -39,12 +56,13 @@ export async function requestScene({ sessionConn, prompt, mood = 'golden', byNam
     });
     data = response.data;
     if (response.error || data?.error || !isSafeImageUrl(data?.scene_url)) {
+      reason = data?.error || (await functionErrorReason(response.error));
       throw new Error(SCENE_ERROR);
     }
     await loadSceneImage(data.scene_url);
   } catch {
     sessionConn.send('scene_error', { prompt: clean }).catch(() => {});
-    throw new Error(SCENE_ERROR);
+    throw new Error(friendlySceneError(reason));
   }
 
   await sessionConn.send('scene', {

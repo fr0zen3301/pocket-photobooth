@@ -18,8 +18,10 @@ export async function mount(root, { code, navigate, toast }) {
   let destroyed = false;
   let countdownTimer = null;
   let activeCancels = [];
+  let activeRoundId = null;
   const seenRounds = new Set();
-  const renderedShotIds = new Set();
+  const shotTiles = new Map();
+  const hiddenShotIds = new Set();
 
   root.innerHTML = `
     <main class="home-shell">
@@ -54,6 +56,8 @@ export async function mount(root, { code, navigate, toast }) {
         onSceneError: () => hideGenerating(),
         onRound: (payload) => handleWallRound(payload),
         onShotRow: (row) => addShotTile(row, true),
+        onShotHidden: removeShotTile,
+        onShotHideBroadcast: (payload) => checkHiddenShot(payload?.shot_id),
       },
     });
   } catch (err) {
@@ -91,7 +95,7 @@ export async function mount(root, { code, navigate, toast }) {
             <h1 class="wall-code">${esc(cleanCode)}</h1>
             <div class="wall-count">
               <span class="dot-live"></span>
-              <span id="wall-count-text">0 here</span>
+              <span id="wall-count-text">Solo · 0</span>
             </div>
           </div>
 
@@ -152,10 +156,11 @@ export async function mount(root, { code, navigate, toast }) {
   const buildBtn = root.querySelector('#wall-build-btn');
   const shootBtn = root.querySelector('#wall-shoot-btn');
 
-  QRCode.toCanvas(qrCanvas, joinUrl, { width: 280, margin: 1 }).catch(() => {});
+  QRCode.toCanvas(qrCanvas, joinUrl, { width: 280, margin: 4 }).catch(() => {});
 
   function updateCount(n) {
-    countText.textContent = `${n} here`;
+    const layout = n <= 1 ? 'Solo' : n === 2 ? 'Pair' : 'Group';
+    countText.textContent = `${layout} · ${n}`;
   }
 
   function updateWorldLabel() {
@@ -174,16 +179,34 @@ export async function mount(root, { code, navigate, toast }) {
     shimmerEl.classList.add('hidden');
   }
 
-  function addShotTile(shot, isFresh = false) {
-    if (!shot || shot.hidden || renderedShotIds.has(shot.id)) return;
-    renderedShotIds.add(shot.id);
-    emptyEl.classList.add('hidden');
+  function removeShotTile(shotId) {
+    if (destroyed) return;
+    hiddenShotIds.add(shotId);
+    shotTiles.get(shotId)?.remove();
+    shotTiles.delete(shotId);
+    emptyEl.classList.toggle('hidden', shotTiles.size > 0);
+  }
 
-    const tile = document.createElement('div');
-    tile.className = `wall-tile ${isFresh ? 'fresh' : ''}`;
-    tile.dataset.shotId = shot.id;
+  async function checkHiddenShot(shotId) {
+    if (destroyed || typeof shotId !== 'string' || hiddenShotIds.has(shotId)) return;
+    const { data, error } = await supabase
+      .from('shots')
+      .select('id')
+      .eq('session_id', conn.session.id)
+      .eq('id', shotId)
+      .eq('hidden', false)
+      .maybeSingle();
+    if (!error && !data) removeShotTile(shotId);
+  }
+
+  function addShotTile(shot, isFresh = false) {
+    if (destroyed || !shot || shot.hidden || hiddenShotIds.has(shot.id) || shotTiles.has(shot.id)) return;
     const url = publicStorageUrl('shots', shot.path);
     if (!url) return;
+
+    const tile = document.createElement(isHost ? 'button' : 'div');
+    tile.className = `wall-tile ${isFresh ? 'fresh' : ''}`;
+    tile.dataset.shotId = shot.id;
     const img = document.createElement('img');
     img.src = url;
     img.alt = 'Session photo';
@@ -191,21 +214,28 @@ export async function mount(root, { code, navigate, toast }) {
     tile.appendChild(img);
 
     if (isHost) {
-      tile.title = 'Click to hide this photo';
+      tile.type = 'button';
+      tile.title = 'Hide this photo';
+      tile.setAttribute('aria-label', 'Hide this photo');
       tile.addEventListener('click', async () => {
         if (!window.confirm('Hide this photo from the wall?')) return;
         const { error } = await supabase
           .from('shots')
           .update({ hidden: true })
-          .eq('id', shot.id);
+          .eq('id', shot.id)
+          .select('id')
+          .single();
         if (!error) {
-          tile.remove();
+          removeShotTile(shot.id);
+          await conn.send('shot_hidden', { shot_id: shot.id });
         } else {
           toast('Could not hide photo', 'error');
         }
       });
     }
 
+    shotTiles.set(shot.id, tile);
+    emptyEl.classList.add('hidden');
     gridEl.prepend(tile);
     if (isFresh) {
       setTimeout(() => tile.classList.remove('fresh'), 1500);
@@ -228,6 +258,7 @@ export async function mount(root, { code, navigate, toast }) {
   function handleWallRound({ round_id, shoot_at_ms, shots = 4, gap_ms = 4000, layout = 'group' }) {
     if (!round_id || seenRounds.has(round_id)) return;
     seenRounds.add(round_id);
+    activeRoundId = round_id;
 
     activeCancels.forEach((c) => c());
     activeCancels = [];
@@ -264,7 +295,7 @@ export async function mount(root, { code, navigate, toast }) {
         }
         if (n === shots - 1) {
           setTimeout(() => {
-            if (destroyed) return;
+            if (destroyed || activeRoundId !== round_id) return;
             if (countdownTimer) clearInterval(countdownTimer);
             overlayEl.classList.add('hidden');
             shootBtn.disabled = false;

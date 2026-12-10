@@ -20,31 +20,22 @@ export async function syncClock(supabase, samples = 5) {
 
 export const serverNow = () => Date.now() + clock.offset;
 
-// Fire fn at a server-time instant, accurate to ~1 frame. Returns a cancel function.
+// Fire fn at a server-time instant. Returns a cancel function.
 export function fireAt(serverMs, fn) {
-  let cancelled = false;
   let timerId = null;
-  let rafId = null;
 
   const tick = () => {
-    if (cancelled) return;
     const left = serverMs - serverNow();
     if (left <= 0) {
       fn(left);
       return;
     }
-    if (left > 60) {
-      timerId = setTimeout(tick, left - 50);
-    } else {
-      rafId = requestAnimationFrame(tick);
-    }
+    timerId = setTimeout(tick, left);
   };
 
   tick();
 
   return () => {
-    cancelled = true;
     if (timerId !== null) clearTimeout(timerId);
-    if (rafId !== null) cancelAnimationFrame(rafId);
   };
 }
