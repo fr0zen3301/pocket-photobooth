@@ -28,8 +28,9 @@ export async function captureAndUpload({
   sceneSlice,
   bgMean,
   grade,
+  mood = null,
   roundId,
-  roundLayout,
+  panel,
   n,
   onThumb,
 }) {
@@ -37,7 +38,7 @@ export async function captureAndUpload({
 
   const frame = freezeFrame(video);
   const mask = maskFor(frame);
-  composite(shotCv, 720, 960, frame, mask, sceneSlice, bgMean, grade);
+  composite(shotCv, 720, 960, frame, mask, sceneSlice, bgMean, grade, mood);
   applyGrade(shotCv.getContext('2d'), 720, 960, grade, 1);
 
   const blob = await new Promise((resolve) => shotCv.toBlob(resolve, 'image/jpeg', 0.85));
@@ -50,7 +51,7 @@ export async function captureAndUpload({
   const userId = sessionConn.user.id;
   const sessionId = sessionConn.session.id;
   const slot = sessionConn.member?.slot ?? 0;
-  const path = `${userId}/${sessionId}/${roundId}-${n}.jpg`;
+  const path = `${userId}/${sessionId}/${roundId}-${n}${panel ? `-${panel}` : ''}.jpg`;
 
   const uploaded = await uploadWithRetry(path, blob, 1);
   if (!uploaded) return null;
@@ -68,11 +69,12 @@ export async function captureAndUpload({
 
   const url = supabase.storage.from('shots').getPublicUrl(path).data.publicUrl;
 
-  if (roundLayout === 'pair') {
+  if (panel) {
     await sessionConn.send('shot', {
       round_id: roundId,
       user_id: userId,
       slot,
+      panel,
       n,
       url,
     });

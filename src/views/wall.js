@@ -277,6 +277,7 @@ export async function mount(root, { code, navigate, toast }) {
   }
 
   async function triggerWorld(promptVal, moodVal = 'golden') {
+    if (buildBtn.disabled) return;
     if (!promptVal || promptVal.trim().length < 3) {
       toast('Type a place and era first', 'error');
       return;

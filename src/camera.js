@@ -2,11 +2,13 @@ let activeStream = null;
 let activeVideo = null;
 let visHandler = null;
 let wantCamera = false;
+let cameraRequestId = 0;
 
-export async function startCamera(video) {
+export async function startCamera(video, onReadyChange) {
   wantCamera = true;
   activeVideo = video;
   stopTracksOnly();
+  const requestId = cameraRequestId;
 
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('Camera API unavailable. Open this page over HTTPS.');
@@ -26,7 +28,15 @@ export async function startCamera(video) {
     if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
       throw new Error('Allow camera in Settings, then tap Try again.');
     }
-    throw new Error(err?.message || 'Could not start camera.');
+    if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+      throw new Error('No camera found. Connect a camera, then tap Try again.');
+    }
+    throw new Error('Could not start the camera. Check that it is available and try again.');
+  }
+
+  if (requestId !== cameraRequestId || document.visibilityState === 'hidden') {
+    for (const track of stream.getTracks()) track.stop();
+    throw new Error('Camera start interrupted. Try again.');
   }
 
   activeStream = stream;
@@ -35,15 +45,28 @@ export async function startCamera(video) {
   video.setAttribute('playsinline', '');
   video.setAttribute('muted', '');
   video.srcObject = stream;
-  await video.play();
+  try {
+    await video.play();
+  } catch {
+    if (activeStream === stream) {
+      stopTracksOnly();
+      video.srcObject = null;
+    }
+    throw new Error('Could not start the camera preview. Tap Try again.');
+  }
+  if (requestId !== cameraRequestId || document.visibilityState === 'hidden') {
+    if (activeStream === stream) stopTracksOnly();
+    throw new Error('Camera start interrupted. Try again.');
+  }
 
   if (!visHandler) {
     visHandler = async () => {
       if (document.visibilityState === 'hidden') {
         stopTracksOnly();
+        onReadyChange?.(false);
       } else if (document.visibilityState === 'visible' && wantCamera && activeVideo) {
         try {
-          await startCamera(activeVideo);
+          await startCamera(activeVideo, onReadyChange);
         } catch (e) {
           console.warn('camera restart failed', e);
         }
@@ -52,10 +75,12 @@ export async function startCamera(video) {
     document.addEventListener('visibilitychange', visHandler);
   }
 
+  onReadyChange?.(true);
   return stream;
 }
 
 function stopTracksOnly() {
+  cameraRequestId++;
   if (activeStream) {
     for (const track of activeStream.getTracks()) {
       track.stop();
@@ -78,7 +103,7 @@ export function stopCamera() {
 }
 
 export function isCameraReady(video) {
-  return Boolean(video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
+  return Boolean(video?.srcObject?.active && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0);
 }
 
 const freezeCv = document.createElement('canvas');

@@ -872,7 +872,7 @@ button {
 
 .gallery-rounds {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 20px;
 }
 
@@ -887,10 +887,16 @@ button {
 }
 
 .gallery-strip-img {
-  width: 100%;
+  align-self: center;
+  max-width: 100%;
+  max-height: min(720px, 72svh);
   border-radius: var(--r-md);
   display: block;
   background: var(--panel);
+}
+
+.gallery-card > button {
+  margin-top: auto;
 }
 
 .hidden {

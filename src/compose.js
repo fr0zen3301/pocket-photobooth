@@ -1,4 +1,4 @@
-// Compositing, color match, tuned theme grades, and person photo filters (no ctx.filter)
+// Compositing, color match, tuned theme grades, and person photo filters
 
 export const GRADES = {
   none: null,
@@ -10,11 +10,53 @@ export const GRADES = {
 };
 
 const PERSON = {
-  vintage: { gain: [1.05, 1.0, 0.9], sat: 0.75, contrast: 0.92, lift: 8 },
-  neon: { gain: [1.04, 0.96, 1.08], sat: 1.1, contrast: 1.08, lift: 0 },
-  warm: { gain: [1.05, 1.01, 0.94], sat: 1.05, contrast: 1.0, lift: 3 },
-  cold: { gain: [0.94, 1.0, 1.08], sat: 0.85, contrast: 1.04, lift: 0 },
+  vintage: { gain: [1.08, 1.01, 0.87], sat: 0.78, contrast: 0.94, lift: 8 },
+  neon: { gain: [1.08, 0.93, 1.14], sat: 1.15, contrast: 1.1, lift: 0 },
+  noir: { gain: [1.0, 1.0, 1.0], sat: 0.0, contrast: 1.18, lift: -4 },
+  warm: { gain: [1.1, 1.02, 0.86], sat: 1.08, contrast: 1.03, lift: 4 },
+  cold: { gain: [0.91, 0.99, 1.12], sat: 0.86, contrast: 1.05, lift: 0 },
 };
+
+const MOOD_LIGHTING = {
+  golden: {
+    key: 'rgba(255, 178, 72, 0.34)',
+    mid: 'rgba(255, 132, 48, 0.14)',
+    shadow: 'rgba(180, 95, 30, 0.05)',
+  },
+  day: {
+    key: 'rgba(255, 250, 240, 0.10)',
+    mid: 'rgba(255, 250, 240, 0.03)',
+    shadow: 'rgba(0, 0, 0, 0)',
+  },
+  blue: {
+    key: 'rgba(95, 145, 255, 0.28)',
+    mid: 'rgba(65, 100, 210, 0.16)',
+    shadow: 'rgba(30, 48, 120, 0.12)',
+  },
+  night: {
+    key: 'rgba(255, 180, 88, 0.24)',
+    mid: 'rgba(70, 80, 130, 0.12)',
+    shadow: 'rgba(18, 26, 60, 0.22)',
+  },
+  rain: {
+    key: 'rgba(115, 170, 240, 0.24)',
+    mid: 'rgba(65, 105, 165, 0.14)',
+    shadow: 'rgba(30, 48, 85, 0.14)',
+  },
+  snow: {
+    key: 'rgba(210, 232, 255, 0.24)',
+    mid: 'rgba(130, 175, 235, 0.12)',
+    shadow: 'rgba(85, 125, 190, 0.08)',
+  },
+};
+
+export function defaultMoodForGrade(grade) {
+  if (grade === 'warm' || grade === 'vintage') return 'golden';
+  if (grade === 'neon') return 'rain';
+  if (grade === 'cold') return 'snow';
+  if (grade === 'noir') return 'night';
+  return null;
+}
 
 // Reusable 256x256 grain pattern canvas
 const noiseCanvas = document.createElement('canvas');
@@ -121,18 +163,63 @@ export function colorMatch(p, W, H, bgMean) {
   p.globalCompositeOperation = 'source-over';
 }
 
-export function personFilter(p, W, H, grade) {
-  const f = PERSON[grade];
-  if (!f) return;
+export function personLighting(p, W, H, grade, mood, strength = 1) {
+  const effectiveMood = mood || defaultMoodForGrade(grade);
+  const light =
+    typeof effectiveMood === 'string' && Object.prototype.hasOwnProperty.call(MOOD_LIGHTING, effectiveMood)
+      ? MOOD_LIGHTING[effectiveMood]
+      : null;
+  if (!light && grade !== 'neon') return;
+
+  p.save();
+  p.globalCompositeOperation = 'source-atop';
+  p.globalAlpha = strength;
+
+  if (light) {
+    // Directional sunlight / ambient cast clipped strictly to the person silhouette
+    const g = p.createRadialGradient(W * 0.22, H * 0.16, W * 0.06, W * 0.5, H * 0.5, Math.max(W, H) * 0.95);
+    g.addColorStop(0, light.key);
+    g.addColorStop(0.55, light.mid);
+    g.addColorStop(1, light.shadow);
+    p.fillStyle = g;
+    p.fillRect(0, 0, W, H);
+  }
+
+  if (grade === 'neon') {
+    // Dual magenta + cyan neon rim lights on the person
+    const rim = p.createLinearGradient(0, 0, W, H * 0.6);
+    rim.addColorStop(0, 'rgba(255, 0, 170, 0.24)');
+    rim.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+    rim.addColorStop(1, 'rgba(0, 225, 255, 0.22)');
+    p.fillStyle = rim;
+    p.fillRect(0, 0, W, H);
+  }
+
+  p.restore();
+}
+
+export function personFilter(p, W, H, grade, mood = null) {
+  const ownGrade =
+    typeof grade === 'string' && Object.prototype.hasOwnProperty.call(PERSON, grade)
+      ? PERSON[grade]
+      : null;
+  const base = ownGrade || (mood === 'golden' ? PERSON.warm : null);
+  if (!base) return;
+  // Boost golden-hour warmth when a vintage or warm world uses golden mood
+  const goldenBoost = mood === 'golden' && grade !== 'noir';
+  const gain = goldenBoost
+    ? [base.gain[0] * 1.04, base.gain[1] * 1.01, base.gain[2] * 0.94]
+    : base.gain;
+
   const img = p.getImageData(0, 0, W, H);
   const d = img.data;
   for (let i = 0; i < d.length; i += 4) {
     if (d[i + 3] === 0) continue;
     const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
     for (let c = 0; c < 3; c++) {
-      let v = gray + (d[i + c] - gray) * f.sat;
-      v = (v - 128) * f.contrast + 128 + f.lift;
-      const out = v * f.gain[c];
+      let v = gray + (d[i + c] - gray) * base.sat;
+      v = (v - 128) * base.contrast + 128 + base.lift;
+      const out = v * gain[c];
       d[i + c] = out < 0 ? 0 : out > 255 ? 255 : out;
     }
   }
@@ -174,7 +261,17 @@ export function applyGrade(o, W, H, gradeName, strength = 1) {
   o.restore();
 }
 
-export function composite(out, W, H, source, mask, sceneSlice, bgMean, filter = null) {
+export function composite(
+  out,
+  W,
+  H,
+  source,
+  mask,
+  sceneSlice,
+  bgMean,
+  filter = null,
+  mood = null
+) {
   const o = out.getContext('2d');
   if (sceneSlice) {
     o.drawImage(sceneSlice, 0, 0, W, H);
@@ -208,7 +305,12 @@ export function composite(out, W, H, source, mask, sceneSlice, bgMean, filter = 
 
   if (mask) {
     colorMatch(p, W, H, bgMean);
-    if (filter) personFilter(p, W, H, filter);
+    if (filter) personFilter(p, W, H, filter, mood);
+    personLighting(p, W, H, filter, mood, filter ? 1 : 0.75);
+  } else if (filter || mood) {
+    // Even without a segmentation mask, apply world lighting to the captured portrait
+    if (filter) personFilter(p, W, H, filter, mood);
+    personLighting(p, W, H, filter, mood, filter ? 0.85 : 0.6);
   }
   o.drawImage(personCanvas, 0, 0);
 }

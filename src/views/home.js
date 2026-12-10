@@ -1,9 +1,10 @@
 import { createSession } from '../session.js';
 import { supabase, ensureSignedIn } from '../supabase.js';
+import { parseRoomCode, ROOM_CODE_ERROR } from '../room-code.js';
 
 const NAME_KEY = 'poboo_name';
 
-export function mount(root, { navigate, toast }) {
+export function mount(root, { navigate, toast, joinError = '' }) {
   const savedName = localStorage.getItem(NAME_KEY) || '';
 
   root.innerHTML = `
@@ -34,7 +35,6 @@ export function mount(root, { navigate, toast }) {
             id="join-code"
             class="input code-input"
             type="text"
-            maxlength="4"
             autocapitalize="characters"
             autocomplete="off"
             spellcheck="false"
@@ -60,9 +60,10 @@ export function mount(root, { navigate, toast }) {
     localStorage.setItem(NAME_KEY, nameInput.value.trim().slice(0, 24));
   });
 
-  codeInput.addEventListener('input', () => {
-    codeInput.value = codeInput.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4);
-  });
+  if (joinError) {
+    joinErr.textContent = joinError;
+    joinErr.classList.remove('hidden');
+  }
 
   async function handleCreate(asWall) {
     createErr.classList.add('hidden');
@@ -91,9 +92,9 @@ export function mount(root, { navigate, toast }) {
   joinForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     joinErr.classList.add('hidden');
-    const code = codeInput.value.trim().toUpperCase();
-    if (!/^[A-Z]{4}$/.test(code)) {
-      joinErr.textContent = 'Enter a 4-letter room code (A–Z).';
+    const code = parseRoomCode(codeInput.value);
+    if (!code) {
+      joinErr.textContent = ROOM_CODE_ERROR;
       joinErr.classList.remove('hidden');
       return;
     }

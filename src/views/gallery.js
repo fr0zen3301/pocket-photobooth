@@ -1,6 +1,7 @@
 import { supabase, ensureSignedIn, publicStorageUrl } from '../supabase.js';
 import { buildStrip, shareOrDownloadStrip } from '../strip.js';
 import { posesFor } from '../poses.js';
+import { pairShotRows } from '../pair.js';
 
 function esc(s) {
   return String(s || '')
@@ -55,7 +56,6 @@ export async function mount(root, { code, navigate, toast }) {
       .from('shots')
       .select('*')
       .eq('session_id', session.id)
-      .eq('hidden', false)
       .order('n', { ascending: true }),
   ]);
 
@@ -108,7 +108,7 @@ export async function mount(root, { code, navigate, toast }) {
   });
 
   const roundsEl = root.querySelector('#gallery-rounds');
-  const nonEmptyRounds = (rounds || []).filter((r) => (shotsByRound.get(r.id) || []).length > 0);
+  const nonEmptyRounds = (rounds || []).filter((r) => shotsByRound.get(r.id)?.some((s) => !s.hidden));
 
   if (!nonEmptyRounds.length) {
     roundsEl.innerHTML = `
@@ -122,24 +122,10 @@ export async function mount(root, { code, navigate, toast }) {
       const poses = posesFor(r.id, session.grade || 'none', r.layout === 'pair');
 
       if (r.layout === 'pair') {
-        // Use session member slot order (lower slot = left, higher slot = right)
-        // so a solo-remaining right participant stays on the right panel.
-        const sortedMembers = [...(members || [])].sort((a, b) => a.slot - b.slot);
-        let leftUid = sortedMembers[0]?.user_id;
-        let rightUid = sortedMembers[1]?.user_id;
-        const shotUids = [...new Set(rShots.map((s) => s.user_id))].sort(
-          (a, b) => (memberByUser.get(a)?.slot ?? 999) - (memberByUser.get(b)?.slot ?? 999)
-        );
-        if (!leftUid) leftUid = shotUids[0];
-        if (!rightUid) rightUid = shotUids.find((id) => id !== leftUid);
-        const rows = Array.from({ length: r.shots || 4 }, (_, n) => {
-          const leftRow = leftUid ? rShots.find((s) => s.user_id === leftUid && s.n === n) : null;
-          const rightRow = rightUid ? rShots.find((s) => s.user_id === rightUid && s.n === n) : null;
-          return {
-            left: leftRow ? publicStorageUrl('shots', leftRow.path) : null,
-            right: rightRow ? publicStorageUrl('shots', rightRow.path) : null,
-          };
-        });
+        const rows = pairShotRows(rShots, members || [], r.shots || 4).map(({ left, right }) => ({
+          left: publicStorageUrl('shots', left),
+          right: publicStorageUrl('shots', right),
+        }));
         await appendStripCard({
           container: roundsEl,
           title: `Pair · ${new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
@@ -153,6 +139,7 @@ export async function mount(root, { code, navigate, toast }) {
         // One strip per participant in this round
         const byUser = new Map();
         for (const s of rShots) {
+          if (s.hidden) continue;
           if (!byUser.has(s.user_id)) byUser.set(s.user_id, []);
           byUser.get(s.user_id).push(s);
         }

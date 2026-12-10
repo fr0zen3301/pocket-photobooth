@@ -2,6 +2,7 @@ import { mount as mountHome } from './views/home.js';
 import { mount as mountParticipant } from './views/participant.js';
 import { mount as mountWall } from './views/wall.js';
 import { mount as mountGallery } from './views/gallery.js';
+import { parseRoomCode, ROOM_CODE_ERROR } from './room-code.js';
 
 const root = document.getElementById('app');
 let currentCleanup = null;
@@ -42,13 +43,17 @@ async function render() {
 
   root.innerHTML = '';
   const params = new URLSearchParams(window.location.search);
-  const code = (params.get('s') || '').trim().toUpperCase();
+  const rawCode = params.get('s');
+  const code = parseRoomCode(rawCode ?? '');
   const view = (params.get('view') || '').trim().toLowerCase();
 
   const ctx = { code, view, navigate, toast };
 
   if (!code) {
-    currentCleanup = await mountHome(root, ctx);
+    currentCleanup = await mountHome(root, {
+      ...ctx,
+      joinError: rawCode === null ? '' : ROOM_CODE_ERROR,
+    });
   } else if (view === 'wall') {
     currentCleanup = await mountWall(root, ctx);
   } else if (view === 'gallery') {
